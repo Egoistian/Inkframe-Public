@@ -40,7 +40,11 @@ If you want to work from chat, run this command in the same directory to link th
 ./script/link_skills.py
 ```
 
-Sign in to [Codex](https://developers.openai.com/codex/skills/) or [Claude Code](https://code.claude.com/docs/en/skills) and start a fresh chat. **Use one example** since both create the same project.
+**Keep the Inkframe Public window open.** Sign in to [Codex](https://developers.openai.com/codex/skills/) or [Claude Code](https://code.claude.com/docs/en/skills) and start a new chat in this repository. Try a request without naming the skill.
+
+> In Inkframe, create a game project called Pinewood. Set up a looping background of misty pines at 3072 × 1024, medium quality. Load the prompt and settings only. Don’t generate an image.
+
+If the client doesn't select the skill, use the explicit invocation below. Use different project names when trying both clients. The two illustrated examples create the same Moonrise project, so use only one.
 
 ![Example requests beginning with $inkframe-public in Codex and /inkframe-public in Claude Code to prepare the Moonrise settings](docs/images/workflow.en.svg)
 
@@ -69,6 +73,18 @@ The app opens **현재 그림의 적용 설정** for review. The **$0.0261** sho
 <p align="center">
   <img src="docs/images/review.png" width="550" alt="Review sheet with the preset instructions, scene description, size and estimated cost">
 </p>
+
+</details>
+
+**Check which project instructions were applied** in **적용 설정 보기**. A new project with no style or avoidance rules shows **공통 지침 미적용**. Work types such as looping backgrounds and app icons can still add their own instructions.
+
+<details>
+<summary>App permissions, missing receipts and applied instructions</summary>
+
+- **Running app.** The helper delivers settings to the open window. There is no need to relaunch the app or grant Full Disk Access. After updating, quit the previous build and rerun the build command in this checkout.
+- **Closed app.** The helper asks macOS to start Inkframe Public. Noninteractive Codex sessions may be unable to approve this. If you see `No draft was sent`, open this checkout’s `dist/Inkframe Public.app` and repeat your request. Quit any other copy first.
+- **No receipt or `Delivery not confirmed`.** Check the project list and prompt before retrying. Do not resend a request that already arrived. For `Draft rejected`, finish any running job, close settings and review sheets, and check the target project.
+- **Reading the response.** `common` indicates whether the composed prompt includes any project rules. `styleApplied` and `avoidApplied` identify which ones. Blank or disabled rules are excluded. Avoidance instructions alone can make `common=true` while `styleApplied=false`.
 
 </details>
 
@@ -145,7 +161,7 @@ The batch total covers pending items only. Your grant could run out partway thro
 | Step | What gets shared? |
 | --- | --- |
 | Chat in Codex or Claude Code | Your message, file paths passed as arguments and tool responses can appear in the conversation. The `preview` and `open` responses include the selected project and work type, settings, reference count and estimated cost. They omit the composed prompt, project notes and filenames. |
-| Review settings in Inkframe | The helper passes settings through temporary local files. Inkframe saves the prompt and selected reference paths on your Mac. This step makes no image API call. |
+| Review settings in Inkframe | The helper uses a temporary directory private to your macOS user and cleans up the files after waiting for a receipt. Inkframe saves the prompt and selected reference paths on your Mac. This step makes no image API call. |
 | Verify model access | Inkframe uses your key to look up the selected model at OpenAI. It stores verified keys in macOS Keychain under `org.inkframe.public` and ignores environment and dotenv keys. |
 | Start generation, editing or a batch | Inkframe sends the [composed prompt](Sources/Inkframe/Artwork.swift), generation settings and copies of selected images to OpenAI. The prompt includes the selected work type’s title and instructions, plus any enabled style and avoidance rules. Inkframe does not automatically add project notes or source paths to the prompt. |
 
@@ -163,10 +179,12 @@ The app applies orientation, converts the copy to sRGB and strips source metadat
 
 ## Engineering and verification
 
-**Version 0.2.6** was built from the source ZIP in an isolated macOS workspace. All 45 Swift tests and 14 Python tests passed.
+**Version 0.2.7** passed 48 Swift tests and 19 Python tests on macOS.
 
-- Both skill paths returned identical Moonrise previews. The Claude Code helper created the project with Flare settings. The Codex helper then loaded Sunburst editing settings with one reference. Both handoffs returned `loaded` and `generated=false`.
-- The 49 release files matched the archive. The review covered all six figures and their metadata and found no live keys, personal email addresses or local home paths in the release files. Review new files and commits separately.
+- In a Codex workspace sandbox, a new project and settings reached the running app. Denying a launch left the saved project list unchanged. Opening the app manually and retrying succeeded.
+- Tests compared the composed prompt with the reported flags for empty, style-only, avoidance-only and disabled project rules.
+- The [release checker](script/check_privacy.py) validates the source inventory and hashes of six documentation figures. Review new files and commits separately.
+
 - **Live image generation, editing and billing remain unverified.** Tests used simulated responses to check when requests run and when the budget stops them.
 
 | What can go wrong? | What Inkframe checks |
@@ -187,7 +205,7 @@ The app applies orientation, converts the copy to sRGB and strips source metadat
 <details>
 <summary>Offline checks and scope</summary>
 
-In an earlier macOS chat test, Codex CLI and Claude Code each created a project and saved its first prompt and settings from a Korean request without an explicit skill name. The 0.2.6 check exercised both helpers directly. Automatic skill selection in chat was not retested for this version.
+To test automatic skill selection, ask each client to create a different project without naming the skill. Look for the project and prompt in the app and a receipt with `status=loaded` and `generated=false`. The `projects` and `preview` commands alone do not confirm a save.
 
 The Swift test suite uses XCTest. If you see `no such module 'XCTest'` with Command Line Tools, select full Xcode for the test run. Building the app and running the Python tests work with Command Line Tools alone.
 

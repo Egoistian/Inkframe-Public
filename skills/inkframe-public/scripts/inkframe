@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Create projects or prepare editable drafts in Inkframe Public. Never generates images."""
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import plistlib
+import stat
 import subprocess
 import sys
 import time
@@ -79,8 +81,8 @@ def native(command, request=None):
     if (info.get("CFBundleIdentifier") != "org.inkframe.public"
             or info.get("CFBundleExecutable") != "InkframePublic"):
         raise UserError("Unexpected app bundle. Rebuild Inkframe Public.")
-    if int(info.get("CFBundleVersion", 0)) < 6:
-        raise UserError("Rebuild Inkframe Public 0.2.3 or newer before using the skill.")
+    if int(info.get("CFBundleVersion", 0)) < 10:
+        raise UserError("Rebuild Inkframe Public 0.2.7 or newer before using the skill.")
     proc = subprocess.run(
         [str(APP / "Contents/MacOS/InkframePublic"), command],
         input=json.dumps(request, ensure_ascii=False).encode(), capture_output=True, timeout=25,
@@ -106,17 +108,75 @@ def preview(request):
     return packet, data
 
 
-def deliver(data, expected="loaded"):
-    inbox = BASE / "DraftInbox"
-    inbox.mkdir(mode=0o700, exist_ok=True)
-    if inbox.is_symlink() or inbox.stat().st_uid != os.getuid():
-        raise UserError("Invalid draft inbox.")
-    target = inbox / (str(uuid.uuid4()) + ".inkframepublic")
-    receipt = target.with_suffix(".inkframepublic.result")
-    with target.open("xb") as stream:
-        stream.write(data)
+SESSION_ROOT = Path("/tmp")
+OPEN_MANUALLY = ("No draft was sent. Open dist/Inkframe Public.app from this checkout, "
+                 "keep its main window open, then preview again.")
+CHECK_FIRST = ("Delivery not confirmed. Check the project and prompt in Inkframe Public "
+               "before retrying. Do not resend automatically.")
+
+
+def live_inbox():
+    # The running window holds an exclusive lock. Never follow a path supplied
+    # by a marker or reuse a stale inbox after the app exits.
+    marker = BASE / "draft-receiver.json"
     try:
-        subprocess.run(["/usr/bin/open", "-a", str(APP), str(target)], check=True, capture_output=True, timeout=12)
+        meta = marker.lstat()
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_size > 1024:
+            raise UserError("Invalid app session. Restart Inkframe Public.")
+        endpoint = json.loads(marker.read_bytes())
+        name = str(uuid.UUID(endpoint["session"])).upper()
+        inbox = SESSION_ROOT / ("org.inkframe.public." + name)
+        fd = os.open(inbox, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise UserError("Cannot verify the app session. Restart Inkframe Public.") from exc
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise UserError("Invalid draft inbox. Restart Inkframe Public.")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            bundle = APP.stat()
+            if (endpoint.get("device"), endpoint.get("inode")) != (bundle.st_dev, bundle.st_ino):
+                raise UserError("Another copy of Inkframe Public is running. Quit it and open this checkout’s app.")
+            return inbox
+        return None
+    finally:
+        os.close(fd)
+
+
+def connect():
+    # Starting the GUI may need permission. That request never carries a draft.
+    inbox = live_inbox()
+    if inbox is not None:
+        return inbox
+    try:
+        subprocess.run(["/usr/bin/open", str(APP)], check=True, capture_output=True, timeout=12)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise UserError(OPEN_MANUALLY) from exc
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        inbox = live_inbox()
+        if inbox is not None:
+            return inbox
+        time.sleep(0.1)
+    raise UserError(OPEN_MANUALLY)
+
+
+def deliver(data, expected="loaded"):
+    inbox = connect()
+    target = inbox / (str(uuid.uuid4()) + ".inkframepublic")
+    partial = target.with_suffix(".partial")
+    receipt = target.with_suffix(".inkframepublic.result")
+    published = False
+    try:
+        with partial.open("xb") as stream:
+            stream.write(data)
+        # Publish exactly once, only after the entire packet has been closed.
+        partial.rename(target)
+        published = True
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if receipt.is_file() and not receipt.is_symlink():
@@ -125,10 +185,18 @@ def deliver(data, expected="loaded"):
                     raise UserError("Draft rejected. Check the active draft and close any open sheets.")
                 return {"status": expected, "backup": bool(response.get("backup"))}
             time.sleep(0.1)
-        raise UserError("No receipt. Check the active draft and open sheets before retrying.")
+        raise UserError(CHECK_FIRST)
+    except UserError:
+        raise
+    except (OSError, ValueError, AttributeError) as exc:
+        raise UserError(CHECK_FIRST if published else
+                        "No draft was sent. Check the app window and local temporary folder permissions.") from exc
     finally:
-        target.unlink(missing_ok=True)
-        receipt.unlink(missing_ok=True)
+        for path in (partial, target, receipt):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # A cleanup error must never turn an accepted request into a retry.
 
 
 def run(args):
@@ -197,8 +265,11 @@ def run(args):
     report = {k: packet[k] for k in ("project", "type", "apiSize", "output", "estimatedUSD")}
     report["settings"] = {k: packet["finalPlan"][k] for k in ("model", "format", "quality", "transparent")
                           if k in packet["finalPlan"]}
+    applied = packet["appliedDirection"]
+    style = applied["style"] is True
+    avoid = applied["avoid"] is True
     report.update(status="preview", previewID=digest, count=args.count, referenceCount=len(refs),
-                  common=packet["draft"]["useDirection"], generated=False)
+                  common=style or avoid, styleApplied=style, avoidApplied=avoid, generated=False)
     if proposed:
         report["newProject"] = proposed
     if args.action == "open":

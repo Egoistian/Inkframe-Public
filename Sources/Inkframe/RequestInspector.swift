@@ -8,10 +8,7 @@ struct RequestInspector: View {
     @State private var copied = false
     var body: some View {
         let plan = s.rendered
-        let direction = s.project.direction
-        let enabled =
-            s.useDirection
-            && !(direction.style + direction.avoid).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let enabled = s.project.direction.applied(to: s.project.draft).any
         VStack(alignment: .leading, spacing: 13) {
             HStack {
                 Text(confirming ? "생성 전 확인" : "현재 그림의 적용 설정").font(.title2.bold())

@@ -253,7 +253,7 @@ struct StylePanel: View {
     @State private var reviewing = false
     var body: some View {
         let g = s.project
-        let on = !g.direction.style.isEmpty || !g.direction.avoid.isEmpty
+        let rules = g.direction.applied(to: g.draft)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
                 ProjectBadge(project: g)
@@ -264,7 +264,7 @@ struct StylePanel: View {
                     ).foregroundStyle(secondaryInk)
                 }
                 Spacer()
-                if on {
+                if g.direction.hasRules {
                     Toggle("공통 지침", isOn: $s.useDirection).toggleStyle(.switch).controlSize(.small).tint(
                         g.art.color)
                 }
@@ -278,8 +278,8 @@ struct StylePanel: View {
                 Text(type.title + "  ·  " + type.hint).font(.callout).foregroundStyle(mint).lineLimit(2)
             }
             Text(
-                on && s.useDirection
-                    ? (g.direction.style.isEmpty ? "피할 표현 · " + g.direction.avoid : g.direction.style) : "공통 지침 미적용"
+                rules.any
+                    ? (rules.style ? g.direction.cleanStyle : "피할 표현 · " + g.direction.cleanAvoid) : "공통 지침 미적용"
             )
             .font(.callout).foregroundStyle(secondaryInk).lineLimit(2).lineSpacing(3).frame(
                 maxWidth: .infinity, alignment: .leading)

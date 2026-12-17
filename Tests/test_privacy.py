@@ -58,7 +58,7 @@ class PrivacyTests(unittest.TestCase):
         args = argparse.Namespace(action="preview", project="Current", kind=None, new_project=None,
                                   type=None, direct=True, prompt="sensitive-question", count=1, ref=[ref],
                                   size=None, model=None, quality=None, transparent=None, common=None)
-        packet = dict(project="Current", type="Card", apiSize="1024x1024", output="PNG", estimatedUSD=0,
+        packet = dict(appliedDirection={"style": False, "avoid": True}, project="Current", type="Card", apiSize="1024x1024", output="PNG", estimatedUSD=0,
                       finalPlan={"prompt": "sensitive-rule", "quality": "high"}, draft={"useDirection": True})
         with patch.dict(run.__globals__, BASE=self.base, preview=lambda _: (packet, b"local"),
                         deliver=lambda _: {"status": "loaded", "backup": True}):
@@ -71,6 +71,9 @@ class PrivacyTests(unittest.TestCase):
             self.assertEqual(report["referenceCount"], 1)
             self.assertEqual(report["settings"], {"quality": "high"})
             self.assertFalse(report["generated"])
+            self.assertTrue(report["common"])
+            self.assertFalse(report["styleApplied"])
+            self.assertTrue(report["avoidApplied"])
             self.assertNotIn("sensitive", str(report))
 
     def test_release_rejects_private_content(self):

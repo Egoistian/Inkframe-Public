@@ -174,3 +174,69 @@ final class AgentDraftTests: XCTestCase {
         XCTAssertThrowsError(try disk.commit(packet, to: &other))
     }
 }
+
+extension AgentDraftTests {
+    func testAppliedRulesMatchTheComposedPrompt() throws {
+        let current = book.current
+        var profile = current.profile
+        for (style, avoid, enabled, hasStyle, hasAvoid) in [
+            ("", "", true, false, false), (" \n ", "\t", true, false, false),
+            ("watercolor", "", true, true, false), ("", "words", true, false, true),
+            ("watercolor", "words", true, true, true), ("watercolor", "words", false, false, false),
+        ] {
+            profile.direction = Direction(style: style, avoid: avoid, notes: "private note")
+            try disk.writeProfile(profile, for: current)
+            let input = AgentInput(projectID: current.id, typeID: nil, prompt: "sky", count: 1, common: enabled)
+            let packet = try input.prepare(book: book, disk: disk)
+            XCTAssertEqual(packet.appliedDirection, AppliedDirection(style: hasStyle, avoid: hasAvoid))
+            XCTAssertEqual(packet.finalPlan.prompt.contains("[그림체]"), hasStyle)
+            XCTAssertEqual(packet.finalPlan.prompt.contains("[피할 표현]"), hasAvoid)
+            XCTAssertFalse(packet.finalPlan.prompt.contains("private note"))
+            var next = book!
+            _ = try packet.apply(to: &next, disk: disk)
+            XCTAssertEqual(next.current.direction.applied(to: next.current.draft), packet.appliedDirection)
+        }
+    }
+
+    func testNewProjectDoesNotReportEmptyDefaultRules() throws {
+        let input = AgentInput(projectID: nil, typeID: "icon", prompt: "mint", count: 1,
+                               newProject: AgentProject(name: "Citrus", kind: .app))
+        var packet = try input.prepare(book: book, disk: disk)
+        XCTAssertTrue(packet.draft.useDirection)
+        XCTAssertEqual(packet.appliedDirection?.any, false)
+        packet.appliedDirection = AppliedDirection(style: true, avoid: false)
+        let before = book!
+        XCTAssertThrowsError(try disk.commit(packet, to: &book))
+        XCTAssertEqual(book, before)
+    }
+
+    @MainActor func testReceiverOnlyAcceptsPublishedPacketsOnce() async throws {
+        let input = AgentInput(projectID: book.active, typeID: nil, prompt: "sea", count: 1)
+        let packet = try input.prepare(book: book, disk: disk)
+        var calls = 0
+        let receiver = try DraftReceiver(disk: disk) { [disk] url, folder in
+            calls += 1
+            XCTAssertEqual(try? disk?.loadDraft(url, in: folder).finalPlan, packet.finalPlan)
+            try? Data().write(to: url.appendingPathExtension("result"), options: .atomic)
+        }
+        defer { receiver.stop() }
+        let marker = folder.appendingPathComponent("draft-receiver.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path))
+        let attrs = try FileManager.default.attributesOfItem(atPath: receiver.folder.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o700)
+        let partial = receiver.folder.appendingPathComponent(UUID().uuidString + ".partial")
+        try JSONEncoder().encode(packet).write(to: partial)
+        try Data().write(to: receiver.folder.appendingPathComponent("bad.inkframepublic"))
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(calls, 0)
+        let target = partial.deletingPathExtension().appendingPathExtension("inkframepublic")
+        try FileManager.default.moveItem(at: partial, to: target)
+        for _ in 0..<100 where calls == 0 { try await Task.sleep(nanoseconds: 20_000_000) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(calls, 1)
+        XCTAssertThrowsError(try disk.loadDraft(target))
+        receiver.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: receiver.folder.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+}

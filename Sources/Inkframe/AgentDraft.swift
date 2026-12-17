@@ -122,7 +122,8 @@ struct AgentInput: Codable {
         return AgentDraft(
             projectID: projectID, project: project.name, type: project.type(for: draft)?.title ?? "직접 설정",
             draft: draft, finalPlan: final, apiSize: final.format.request, output: final.format.explanation,
-            estimatedUSD: final.estimate(refs: refs.count) * Double(count), newProjectKind: newProject?.kind)
+            estimatedUSD: final.estimate(refs: refs.count) * Double(count),
+            appliedDirection: project.direction.applied(to: draft), newProjectKind: newProject?.kind)
     }
 }
 
@@ -135,6 +136,7 @@ struct AgentDraft: Codable {
     let apiSize: Format
     let output: String
     let estimatedUSD: Double
+    var appliedDirection: AppliedDirection?
     var newProjectKind: ProjectKind?
     var createOnly: Bool?
     var isEmptyProject: Bool { createOnly == true }
@@ -174,6 +176,7 @@ struct AgentDraft: Codable {
         } else {
             guard (1...20).contains(draft.count), !draft.verbatimPrompt,
                 draft.typeID == nil || g.type(for: draft) != nil,
+                appliedDirection == nil || appliedDirection == g.direction.applied(to: draft),
                 g.composed(draft) == finalPlan, apiSize == finalPlan.format.request
             else {
                 throw Problem("적용 지침이 바뀌었습니다. 다시 미리보기를 만드세요.")
@@ -226,13 +229,13 @@ extension ProjectStore {
     }
 
     var inbox: URL { file.deletingLastPathComponent().appendingPathComponent("DraftInbox", isDirectory: true) }
-    func validDraftURL(_ url: URL) -> Bool {
+    func validDraftURL(_ url: URL, in folder: URL? = nil) -> Bool {
         url.isFileURL && url.pathExtension == PublicWorkspace.draftExtension
             && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil
-            && url.deletingLastPathComponent().standardizedFileURL.path == inbox.standardizedFileURL.path
+            && url.deletingLastPathComponent().standardizedFileURL.path == (folder ?? inbox).standardizedFileURL.path
     }
-    func loadDraft(_ url: URL) throws -> AgentDraft {
-        guard validDraftURL(url) else { throw Problem("Inkframe Public의 로컬 초안만 열 수 있습니다.") }
+    func loadDraft(_ url: URL, in folder: URL? = nil) throws -> AgentDraft {
+        guard validDraftURL(url, in: folder) else { throw Problem("Inkframe Public의 로컬 초안만 열 수 있습니다.") }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         guard attrs[.type] as? FileAttributeType == .typeRegular,
             let size = attrs[.size] as? NSNumber, size.intValue < 2_000_000,

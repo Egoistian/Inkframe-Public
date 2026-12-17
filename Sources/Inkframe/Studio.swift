@@ -473,11 +473,11 @@ struct Spending {
 }
 
 extension Studio {
-    func importAgent(_ url: URL) async {
-        guard disk.validDraftURL(url) else { return }
+    func importAgent(_ url: URL, from folder: URL? = nil) async {
+        guard disk.validDraftURL(url, in: folder) else { return }
         var receipt = [String: String]()
         do {
-            let packet = try disk.loadDraft(url)
+            let packet = try disk.loadDraft(url, in: folder)
             let files = try await Task.detached { try packet.verifiedReferences() }.value
             guard !busy, !readOnly, saveIssue == nil, !settings, !reviewAgent, !batchLoading, batchPreview == nil,
                 !NSApp.windows.contains(where: { $0.attachedSheet != nil }),
@@ -502,6 +502,10 @@ extension Studio {
             receipt["backup"] = backup
             if created { receipt["createdProject"] = project.name }
             reviewAgent = !packet.isEmptyProject
+            if folder != nil {
+                NSApp.windows.first { $0.identifier?.rawValue == "studio" }?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
         } catch {
             receipt = ["status": "rejected"]
         }

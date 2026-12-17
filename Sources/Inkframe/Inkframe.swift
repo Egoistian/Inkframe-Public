@@ -34,6 +34,7 @@ struct InkframeApp: App {
 
 struct Workspace: View {
     @ObservedObject var s: Studio
+    @State private var receiver: DraftReceiver?
     @State private var confirm = false
     @State private var over = false
     @State private var zoom = false
@@ -108,6 +109,20 @@ struct Workspace: View {
                 {
                     s.syncProfile()
                 }
+            }
+            .onAppear {
+                guard receiver == nil else { return }
+                do {
+                    receiver = try DraftReceiver(disk: s.disk) { [weak studio = s] url, folder in
+                        await studio?.importAgent(url, from: folder)
+                    }
+                } catch {
+                    s.failure = "스킬 요청을 받을 수 없습니다. 앱을 다시 열고 저장 폴더 권한을 확인하세요."
+                }
+            }
+            .onDisappear { receiver?.stop(); receiver = nil }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                receiver?.stop()
             }
             .onOpenURL { url in Task { await s.importAgent(url) } }
             .sheet(item: $s.batchPreview) { batch in BatchInspector(s: s, batch: batch) }

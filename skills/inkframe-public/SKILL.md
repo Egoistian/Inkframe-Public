@@ -36,4 +36,14 @@ Use `--prompt -` with literal stdin for arbitrary text. Optional settings includ
 
 Check the project, type, reference count, model, dimensions, count and estimate. The final prompt, style rules and reference names stay in the app. Ask the user to inspect them there if necessary. For informational requests stop here. For an explicit draft request, immediately replace `preview` with `open --expect <previewID>`, substituting the returned digest and keeping the arguments and input unchanged. The app creates any requested project and saves the draft on receipt. A changed preview, conflict or timeout requires inspecting current state before retrying. Never retry an accepted request.
 
-Report `createdProject`, `loaded`, and whether a backup was saved in the user's language. A loaded draft remains editable. Never generate images, supply credentials or change billing settings. If the app is missing or outdated, explain the public build requirement instead of using another app.
+## Delivery and reporting
+
+Use the helper for the entire handoff. It delivers to the running window and only requests macOS launch if the window is unavailable. Do not run a separate launcher, disable the sandbox, or change client permissions. If the helper says no draft was sent, ask the user to open this checkout’s Inkframe Public window, then run a fresh preview. If delivery is unconfirmed, ask the user to check the app before any retry.
+
+Only `status=loaded` confirms a saved prompt. Report the project, request, size, quality and whether a backup was saved in the user's language. Use the response flags for the final prompt:
+
+- `common=false` means **공통 지침 미적용**. Do not say common style rules were applied. A work type's built-in instructions are separate.
+- `styleApplied=true` means a project style was actually included. `avoidApplied=true` means avoidance instructions were included. An avoidance rule alone is not a style.
+- For missing flags, omit the claim. Never infer applied rules from a default, the work type or the user's prompt.
+
+A loaded draft remains editable. Never generate images, supply credentials or change billing settings. If the app is missing or outdated, explain the public build requirement instead of using another app.

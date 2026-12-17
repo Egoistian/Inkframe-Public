@@ -30,17 +30,30 @@ struct Recipe: Identifiable, Codable, Equatable {
     var title: String
     var draft: Draft
 }
+struct AppliedDirection: Codable, Equatable {
+    let style: Bool
+    let avoid: Bool
+    var any: Bool { style || avoid }
+}
 struct Direction: Codable, Equatable {
     var style = ""
     var avoid = ""
     var notes = ""
+    var cleanStyle: String { style.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var cleanAvoid: String { avoid.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var hasRules: Bool { !cleanStyle.isEmpty || !cleanAvoid.isEmpty }
+
+    func applied(to draft: Draft) -> AppliedDirection {
+        AppliedDirection(style: draft.useDirection && !cleanStyle.isEmpty,
+                         avoid: draft.useDirection && !cleanAvoid.isEmpty)
+    }
+
     func composed(_ draft: Draft) -> Plan {
         var render = draft.plan
-        guard draft.useDirection else { return render }
-        let parts = [("그림체", style), ("피할 표현", avoid)].compactMap { title, text -> String? in
-            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return clean.isEmpty ? nil : "[\(title)]\n\(clean)"
-        }
+        let rules = applied(to: draft)
+        var parts = [String]()
+        if rules.style { parts.append("[그림체]\n\(cleanStyle)") }
+        if rules.avoid { parts.append("[피할 표현]\n\(cleanAvoid)") }
         if !parts.isEmpty {
             let extra =
                 render.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

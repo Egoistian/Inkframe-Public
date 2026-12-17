@@ -37,6 +37,7 @@ Sources/Inkframe/Artwork.swift
 Sources/Inkframe/Batch.swift
 Sources/Inkframe/BatchInspector.swift
 Sources/Inkframe/Credit.swift
+Sources/Inkframe/DraftReceiver.swift
 Sources/Inkframe/Inkframe.swift
 Sources/Inkframe/OutputSize.swift
 Sources/Inkframe/Preferences.swift
