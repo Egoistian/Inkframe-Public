@@ -1,0 +1,6 @@
+interface:
+  display_name: "Inkframe Public"
+  short_description: "잉크프레임에서 프로젝트를 만들고 편집할 초안을 준비합니다"
+  default_prompt: "Use $inkframe-public to start a new design project with a poster draft."
+policy:
+  allow_implicit_invocation: true

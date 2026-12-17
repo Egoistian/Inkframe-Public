@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Create projects or prepare editable drafts in Inkframe Public. Never generates images."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import time
+import unicodedata
+import uuid
+
+BASE = Path.home() / "Library/Application Support/Inkframe Public"
+APP = Path(__file__).resolve().parents[3] / "dist/Inkframe Public.app"
+
+
+KINDS = {"game": "게임", "app": "앱", "design": "디자인"}
+
+
+class UserError(ValueError):
+    """Only fixed, public messages may be returned to a conversation."""
+
+
+def fail(message):
+    print(json.dumps({"status": "error", "generated": False, "error": message}), file=sys.stderr)
+    sys.exit(2)
+
+
+class PrivateParser(argparse.ArgumentParser):
+    def error(self, message):
+        fail("Invalid arguments. See --help for supported options.")
+
+
+def normalize(text):
+    return unicodedata.normalize("NFC", text.strip()).casefold()
+
+
+def choose(projects, args):
+    if args.project is not None:
+        matches = [p for p in projects if normalize(p["name"]) == normalize(args.project)]
+    elif args.folder is None and len(projects) == 1 and not projects[0].get("sourcePath"):
+        # The initial unlinked workspace needs no project or working directory hint.
+        return projects[0]
+    else:
+        folder = (args.folder or Path.cwd()).expanduser().resolve()
+        candidates = []
+        for project in projects:
+            if project.get("sourcePath"):
+                root = Path(project["sourcePath"]).resolve()
+                if root == folder or root in folder.parents:
+                    candidates.append((len(root.parts), project))
+        depth = max((depth for depth, _ in candidates), default=-1)
+        matches = [p for n, p in candidates if n == depth]
+    if len(matches) != 1:
+        raise UserError("Ask for the exact project name or link its working folder in Inkframe Public.")
+    return matches[0]
+
+
+def profile_for(project):
+    directory = BASE / "Profiles"
+    filename = (project["directory"] or "General") + ".json"
+    path = directory / filename
+    if (path.parent != directory or directory.is_symlink() or path.is_symlink()
+            or not path.is_file() or path.stat().st_size > 2_000_000):
+        raise UserError("Invalid or missing local profile. Open the project in Inkframe Public.")
+    profile = json.loads(path.read_bytes())
+    if profile["projectID"] != project["id"]:
+        raise UserError("Project and profile do not match.")
+    return profile
+
+
+def native(command, request=None):
+    info_path = APP / "Contents/Info.plist"
+    if not info_path.is_file():
+        raise UserError("Build Inkframe Public using ./script/build_and_run.sh first.")
+    info = plistlib.loads(info_path.read_bytes())
+    if (info.get("CFBundleIdentifier") != "org.inkframe.public"
+            or info.get("CFBundleExecutable") != "InkframePublic"):
+        raise UserError("Unexpected app bundle. Rebuild Inkframe Public.")
+    if int(info.get("CFBundleVersion", 0)) < 6:
+        raise UserError("Rebuild Inkframe Public 0.2.3 or newer before using the skill.")
+    proc = subprocess.run(
+        [str(APP / "Contents/MacOS/InkframePublic"), command],
+        input=json.dumps(request, ensure_ascii=False).encode(), capture_output=True, timeout=25,
+    )
+    if proc.returncode:
+        raise UserError("Preview failed. Check project name, type, settings and references in Inkframe Public.")
+    return json.loads(proc.stdout), proc.stdout
+
+
+def preview(request):
+    packet, data = native("--draft-preview", request)
+    proposed = request.get("newProject")
+    if proposed:
+        if (packet.get("projectID") is not None
+                or packet.get("newProjectKind") != proposed["kind"]
+                or normalize(packet["project"]) != normalize(proposed["name"])):
+            raise UserError("Unexpected proposed project.")
+    elif packet.get("newProjectKind") or packet.get("projectID") != request["projectID"]:
+        raise UserError("Preview project does not match the request.")
+    if (packet["draft"]["count"] != request["count"]
+            or bool(packet.get("createOnly")) != bool(request.get("createOnly"))):
+        raise UserError("Preview does not match the request.")
+    return packet, data
+
+
+def deliver(data, expected="loaded"):
+    inbox = BASE / "DraftInbox"
+    inbox.mkdir(mode=0o700, exist_ok=True)
+    if inbox.is_symlink() or inbox.stat().st_uid != os.getuid():
+        raise UserError("Invalid draft inbox.")
+    target = inbox / (str(uuid.uuid4()) + ".inkframepublic")
+    receipt = target.with_suffix(".inkframepublic.result")
+    with target.open("xb") as stream:
+        stream.write(data)
+    try:
+        subprocess.run(["/usr/bin/open", "-a", str(APP), str(target)], check=True, capture_output=True, timeout=12)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if receipt.is_file() and not receipt.is_symlink():
+                response = json.loads(receipt.read_bytes())
+                if response.get("status") != expected:
+                    raise UserError("Draft rejected. Check the active draft and close any open sheets.")
+                return {"status": expected, "backup": bool(response.get("backup"))}
+            time.sleep(0.1)
+        raise UserError("No receipt. Check the active draft and open sheets before retrying.")
+    finally:
+        target.unlink(missing_ok=True)
+        receipt.unlink(missing_ok=True)
+
+
+def run(args):
+    registry = BASE / "projects.json"
+    if BASE.is_symlink() or registry.is_symlink() or not registry.is_file():
+        raise UserError("Open Inkframe Public once to initialize its local workspace.")
+    if args.action == "projects" or args.kind is None:
+        projects = [p for p in json.loads(registry.read_bytes())["projects"] if not p["hidden"]]
+    if args.action == "projects":
+        if args.list:
+            return [{"name": p["name"], "kind": p["kind"]} for p in projects]
+        return {"status": "ready", "generated": False}
+    create_only = args.action == "create"
+    proposed = None
+    if args.kind is not None:
+        if args.action == "types" and (args.project or args.folder):
+            raise UserError("Use --kind alone to inspect new project templates.")
+        if args.action != "types":
+            if not args.new_project or not args.new_project.strip():
+                raise UserError("New projects need a name and --kind.")
+            proposed = {"name": args.new_project.strip(), "kind": KINDS[args.kind]}
+        if create_only:
+            packet, data = preview(dict(projectID=None, newProject=proposed, createOnly=True,
+                                        count=1, refs=[], prompt="", typeID=None))
+            return {**deliver(data, expected="created"), "createdProject": packet["project"],
+                    "kind": proposed["kind"], "generated": False}
+        templates, _ = native("--draft-templates")
+        profile = {"types": templates[KINDS[args.kind]]}
+        project = {"name": None, "id": None}
+    else:
+        if args.new_project is not None:
+            raise UserError("Specify --kind game, app or design with --new-project.")
+        project = choose(projects, args)
+        profile = profile_for(project)
+    if args.action == "types":
+        keys = ("id", "title", "format", "transparent", "remindReference")
+        return {"project": project["name"], "kind": KINDS.get(args.kind, project.get("kind")),
+                "default": profile.get("defaultType"),
+                "types": [{k: t[k] for k in keys if k in t} for t in profile["types"]]}
+    kind = None
+    if args.type is not None:
+        matches = [t for t in profile["types"]
+                   if normalize(args.type) in (normalize(t["title"]), normalize(t["id"]))]
+        if len(matches) != 1:
+            raise UserError("Choose a unique --type from types.")
+        kind = matches[0]["id"]
+    elif not args.direct:
+        kind = profile.get("defaultType")
+        if kind is None:
+            raise UserError("Choose --type or --direct.")
+    prompt = sys.stdin.read().removesuffix("\n") if args.prompt == "-" else args.prompt
+    if len(prompt) > 32000 or len(args.ref) > 4:
+        raise UserError("Use at most 32,000 characters and four references.")
+    try:
+        refs = [str(p.expanduser().resolve(strict=True)) for p in args.ref]
+    except (OSError, RuntimeError):
+        raise UserError("Cannot read a reference. Check the selected files and permissions.") from None
+    packet, data = preview(dict(
+        projectID=project["id"], newProject=proposed, typeID=kind, prompt=prompt, count=args.count, refs=refs,
+        format=args.size.lower().replace("×", "x") if args.size else None,
+        model=("gpt-image-2.6-" + args.model) if args.model else None, quality=args.quality,
+        transparent=args.transparent, common=args.common,
+    ))
+    digest = hashlib.sha256(data).hexdigest()
+    # Hash the full local packet, but return only the settings needed to review the handoff.
+    report = {k: packet[k] for k in ("project", "type", "apiSize", "output", "estimatedUSD")}
+    report["settings"] = {k: packet["finalPlan"][k] for k in ("model", "format", "quality", "transparent")
+                          if k in packet["finalPlan"]}
+    report.update(status="preview", previewID=digest, count=args.count, referenceCount=len(refs),
+                  common=packet["draft"]["useDirection"], generated=False)
+    if proposed:
+        report["newProject"] = proposed
+    if args.action == "open":
+        if args.expect != digest:
+            raise UserError("The preview changed. Review a fresh preview before opening.")
+        report.update(deliver(data))
+        if proposed:
+            report["createdProject"] = packet["project"]
+    return report
+
+
+def main():
+    os.umask(0o077)
+    parser = PrivateParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="action", required=True)
+    projects = commands.add_parser("projects", help="Check workspace availability", allow_abbrev=False)
+    projects.add_argument("--list", action="store_true", help="Share active project names and categories")
+    create = commands.add_parser("create", help="Create an empty project in the app", allow_abbrev=False)
+    create.add_argument("--name", dest="new_project", required=True)
+    create.add_argument("--kind", choices=KINDS, required=True)
+    for action in ("types", "preview", "open"):
+        sub = commands.add_parser(action, allow_abbrev=False)
+        target = sub.add_mutually_exclusive_group()
+        target.add_argument("--project")
+        target.add_argument("--folder", type=Path)
+        sub.add_argument("--kind", choices=KINDS, help="Template category for new projects")
+        if action == "types":
+            sub.set_defaults(new_project=None)
+            continue
+        target.add_argument("--new-project", help="Create this project when the draft is accepted")
+        if action == "open":
+            sub.add_argument("--expect", required=True, help="previewID from the reviewed preview")
+        kind = sub.add_mutually_exclusive_group()
+        kind.add_argument("--type")
+        kind.add_argument("--direct", action="store_true")
+        sub.add_argument("--prompt", default="", help="Use - to read from stdin")
+        sub.add_argument("--ref", type=Path, action="append", default=[])
+        sub.add_argument("--size", help="Final PNG dimensions, e.g. 1200x628")
+        sub.add_argument("--quality", choices=["low", "medium", "high", "xhigh", "max"])
+        sub.add_argument("--model", choices=["sunburst", "flare"])
+        sub.add_argument("--count", type=int, choices=range(1, 21), default=1)
+        for flag in ["common", "transparent"]:
+            sub.add_argument("--" + flag, action=argparse.BooleanOptionalAction, default=None)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(run(args), ensure_ascii=False, indent=2))
+    except UserError as exc:
+        fail(str(exc))
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        fail("Local file or app unavailable. Check Inkframe Public before retrying.")
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError, plistlib.InvalidFileException):
+        fail("Invalid local data. Check the workspace and app version in Inkframe Public.")
+
+
+if __name__ == "__main__":
+    main()

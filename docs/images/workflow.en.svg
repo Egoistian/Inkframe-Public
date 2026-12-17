@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="415" viewBox="0 0 1120 415" role="img" aria-labelledby="title desc">
+<title id="title">Codex · $inkframe-public / Claude Code · /inkframe-public</title>
+<desc id="desc">Codex $inkframe-public Create a game project called Moonrise. Set up a looping background of moonlit pines in mist. 3072 × 1024, medium quality. Don’t generate yet. Claude Code /inkframe-public Create a game project called Moonrise. Set up a looping background of moonlit pines in mist. 3072 × 1024, medium quality. Don’t generate yet. Only the prompt and settings are saved. No image API call.</desc>
+<rect width="1120" height="415" rx="22" fill="#101e2d"/>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, 'Apple SD Gothic Neo', sans-serif">
+ <g transform="translate(0 0)">
+  <circle cx="54" cy="46" r="6" fill="#8feacf"/>
+  <text x="75" y="55" font-size="26" font-weight="630" fill="#e1edf8">Codex</text>
+  <text x="48" y="98" font-size="27" font-weight="650" font-family="ui-monospace, Menlo, monospace" fill="#96efd3">$inkframe-public</text>
+  <g fill="#f2f7ff" font-size="26" font-weight="430" letter-spacing="-.38">
+    <text x="329" y="98">Create a game project called Moonrise. Set up a looping</text>
+    <text x="48" y="137">background of moonlit pines in mist. 3072 × 1024, medium quality. Don’t generate yet.</text>
+  </g>
+ </g>
+<g transform="translate(0 159)">
+  <circle cx="54" cy="46" r="6" fill="#ffca8f"/>
+  <text x="75" y="55" font-size="26" font-weight="630" fill="#e1edf8">Claude Code</text>
+  <text x="48" y="98" font-size="27" font-weight="650" font-family="ui-monospace, Menlo, monospace" fill="#ffce98">/inkframe-public</text>
+  <g fill="#f2f7ff" font-size="26" font-weight="430" letter-spacing="-.38">
+    <text x="329" y="98">Create a game project called Moonrise. Set up a looping</text>
+    <text x="48" y="137">background of moonlit pines in mist. 3072 × 1024, medium quality. Don’t generate yet.</text>
+  </g>
+ </g>
+ <path d="M48 163h1024" stroke="#2d4153" stroke-width="1.5"/>
+ <path fill="#16383e" d="M0 331h1120v62a22 22 0 0 1-22 22H22a22 22 0 0 1-22-22Z"/>
+ <g transform="translate(62 373)" fill="none" stroke="#93e9ce" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+  <circle r="14"/><path d="m-7 0 5 5 9-10"/>
+ </g>
+ <text x="94" y="382" font-size="26" font-weight="500" fill="#b2f0e1">Only the prompt and settings are saved. No image API call.</text>
+</g></svg>
